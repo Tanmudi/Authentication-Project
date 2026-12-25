@@ -4,6 +4,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import {frontendUrl} from "./config/env.js";
 import {errorMiddleware} from "./middleware/errorMiddleware.js";
+import authRouter from "./routes/authRoutes.js";
 
 export const app = express();
 
@@ -25,7 +26,7 @@ app.use(express.urlencoded({extended: true}));
 app.use(cookieParser());
 
 // Routes
-
+app.use("/api/v1/auth", authRouter);
 
 // Error Handling Middleware
 app.use(errorMiddleware);

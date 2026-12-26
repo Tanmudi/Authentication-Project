@@ -1,6 +1,7 @@
 import bcrypt from "bcrypt";
 
-import {findUserByEmailMobile, createUser} from "../service/userService.js";
+import {findUserByEmailMobile, createUser, verifyUserCredentials} from "../service/userService.js";
+import {createSession} from "../service/sessionService.js";
 
 // Register user Controller
 
@@ -72,3 +73,58 @@ export const registerUserController = async (req, res, next) => {
         next(err);
     }
 };
+
+
+// Login web user controller
+
+export const webLoginController = async (req, res, next) => {
+
+    try {
+        
+        const { email, password } = req.body;
+
+        if(!email || !password){
+            const error = new Error("Please provide all the required credentials.");
+            error.statusCode = 400;
+            throw error;
+        }
+
+        // Verify user Credentials
+        const userData = await verifyUserCredentials(email, password);
+
+
+
+        const sessionData = await createSession(userData.user_id, req.ip, req.get("user-agent"));
+
+        const remainingTime = new Date(sessionData.expiresAt).getTime() - Date.now();
+
+        // Set session
+        res.cookie("session_token", sessionData.sessionToken, {
+            httpOnly: true,
+            secure: true,
+            sameSite: "lax",
+            maxAge: remainingTime,
+            path: "/"
+        });
+
+
+        // Send successful login response
+        res.status(200).json({
+            success: true,
+            message: "Login Successful.",
+            user: {
+                user_id: userData.user_id,
+                first_name: userData.first_name,
+                last_name: userData.last_name,
+                email: userData.email
+            }
+        });
+
+    } catch (err) {
+        next(err);
+    }
+};
+
+
+// Logout Web user controller
+

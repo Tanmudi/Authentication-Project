@@ -1,5 +1,7 @@
 import { pool } from "../config/db.js";
-import { createHash } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
+import {sendVerificationEmail} from "../util/sendVerificationMail.js";
+import {getVerificationTokenHash} from  "../util/createVerificationTokenHash.js"
 
 // Auth middleware to check if user is already logged in or not?
 
@@ -74,4 +76,106 @@ export const noSessionActive = async (req, res, next) => {
         next(err);
     }
 
+}
+
+
+// Auth middleware to check if user is already logged out or not?
+export const isSessionActive = async (req, res, next) => {
+
+    try {
+        const {session_token} = req.cookies;
+
+        if(session_token){
+            return next();
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "User already logged out."
+        });
+
+    } catch (err) {
+        next(err);
+    }
+}
+
+
+// Is email verified middleware
+export const isEmailVerified = async (req, res, next) => {
+
+    try {
+        
+        const {email, password} = req.body;
+
+        if(!email || !password){
+            const error = new Error("Please provide all the required credentials.");
+            error.statusCode = 400;
+            throw error;
+        }
+
+        // Check if email is verified or not
+        const userResults = await pool.query(`SELECT user_id, is_email_verified FROM users WHERE email = $1`, [email]);
+
+        if(userResults.rows.length === 0){
+            const error = new Error("Incorrect email or password");
+            error.statusCode = 400;
+            throw error;
+        }
+
+        const userId = userResults.rows[0].user_id;
+        const isEmailVerified = userResults.rows[0].is_email_verified;
+
+        // If email is verified, move the request to login controller.
+        if(isEmailVerified){
+            return next();
+        }
+
+        // Removing expired or already used verification tokens.
+        await pool.query(`DELETE FROM email_verifications WHERE user_id = $1 AND (expires_at < NOW() OR verified_at IS NOT NULL)`, [userId]);
+
+        // Checking for if any active verification token is there or not.
+
+        const validTokenData = await pool.query(`SELECT count(*) AS valid_token FROM email_verifications WHERE user_id = $1 AND expires_at > NOW() AND verified_at IS NULL`, [userId]);
+
+        const validTokens = validTokenData.rows[0].valid_token;
+
+        // If active token found, just respond the user to verify the mail.
+        if(validTokens > 0){
+            return res.status(200).json({
+                success: true,
+                message: "Email verification link has been sent already to your registered mail. Kindly verify the Email."
+            });
+        }
+
+        // Generate verification Token and its hash
+        const newTokenData = await getVerificationTokenHash();
+
+        const verificationToken = newTokenData.verifyToken;
+        const verificationTokenHash = newTokenData.verifyTokenHash;
+
+
+        // Add the verification token into database
+        const verificationData = await pool.query(`INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES ($1, $2, NOW() + INTERVAL '15 minutes') RETURNING *`, [userId, verificationTokenHash]);
+
+        const verificationId = verificationData.rows[0].email_verify_id;
+
+        // Calling validation mail sending service
+
+        try {
+            await sendVerificationEmail(email, verificationToken);
+
+        } catch (err) {
+            // Invalidate the token if email delivery fails
+            await pool.query(`DELETE FROM email_verifications WHERE email_verify_id = $1`, [verificationId]);
+            throw err;
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Verification mail has been sent on your registered email. Kindly verify your email."
+        });
+
+    } catch (err) {
+        next(err);
+    }
 }

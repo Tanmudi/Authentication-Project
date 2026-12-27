@@ -1,5 +1,8 @@
 import {pool} from "../config/db.js";
 import { randomBytes, createHash } from "node:crypto";
+import {getVerificationTokenHash} from  "../util/createVerificationTokenHash.js"
+
+// Create Session Service 
 
 export const createSession = async (userId, ipAddress, userAgent) => {
     const client = await pool.connect();
@@ -9,10 +12,11 @@ export const createSession = async (userId, ipAddress, userAgent) => {
         await client.query("BEGIN");
 
         // Generate a secure random session token
-        const sessionToken = randomBytes(32).toString("hex");
+        const newTokenData = await getVerificationTokenHash();
 
-        // Hash the session token.
-        const sessionTokenHash = createHash("sha256").update(sessionToken).digest("hex");
+        const sessionToken = newTokenData.verifyToken;
+
+        const sessionTokenHash = newTokenData.verifyTokenHash;
 
         // Lock the  user row to prevent concurrent session creation
         await client.query(`SELECT user_id FROM users WHERE user_id = $1 FOR UPDATE`, [userId]);
@@ -48,6 +52,37 @@ export const createSession = async (userId, ipAddress, userAgent) => {
             expiresAt: sessionResult.rows[0].expires_at
         };
 
+    } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+    } finally {
+        client.release();
+    }
+}
+
+
+// Delete Session Service.
+
+export const deleteSession = async (sessionToken) => {
+
+    const client = await pool.connect();
+
+    try {
+
+        // Begin the transactions
+        await client.query("BEGIN");
+
+        // Hash the incoming token
+        const sessionTokenHash = createHash("sha256").update(sessionToken).digest("hex");
+
+        // Delete the token from DB
+        const deleteResult = await client.query(`DELETE FROM sessions WHERE session_token_hash = $1 RETURNING *`, [sessionTokenHash]);
+
+        // Commit transactions.
+        await client.query("COMMIT");
+
+        return deleteResult.rowCount > 0;
+        
     } catch (err) {
         await client.query("ROLLBACK");
         throw err;
